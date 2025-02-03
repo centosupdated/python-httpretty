@@ -1,71 +1,38 @@
-%if 0%{?fedora} || 0%{?rhel} > 7
-# escaping for EPEL.
-%global with_python3 1
-%endif
-
-%if 0%{?rhel} > 7
-# Disable python2 build by default
-%bcond_with python2
-%else
-%bcond_without python2
-%endif
-
 %global github_owner    gabrielfalcao
 %global github_name     HTTPretty
-%global modname         httpretty
-# define these only if actually building from a GH snapshot not a release tarball
-%global github_commit   70af1f8cf925ef50cb5e72212fb0aa46e1451dc3
-%global shortcommit     %(c=%{github_commit}; echo ${c:0:7})
-%global github_date     20161011
+%global srcname         httpretty
 
+%if 0%{?fedora}
 %global run_tests 1
+%else
+# missing deps in epel9
+%global run_tests 0
+%endif
 
 Name:           python-httpretty
-Version:        0.8.14
-# If github_date is defined, assume a post-release snapshot
-Release:        9%{?github_date:.%{github_date}git%{shortcommit}}%{?dist}
+Version:        1.1.4
+Release:        28%{?dist}
 Summary:        HTTP request mock tool for Python
 
 License:        MIT
-URL:            http://falcao.it/HTTPretty/
-Source0:        https://github.com/%{github_owner}/%{github_name}/archive/%{github_commit}/%{github_name}-%{shortcommit}.tar.gz
-# Alternative for building from a release tarball
-#Source0:        https://files.pythonhosted.org/packages/source/h/httpretty/httpretty-%%{version}.tar.gz
-
-# Fix HTTPS with recent openssl
-# This is https://github.com/gabrielfalcao/HTTPretty/pull/313
-# Squashed by checking the PR branch out from git and doing:
-# git diff master > pr313.patch (because just getting 313.patch from github
-# results in a patch that doesn't apply)
-# I edited the patch to apply several fixes:
-# 1. Rename the `_socket` arg of the `fake_wrap_socket` function to `sock`
-#    (as otherwise it breaks due to urllib3 calling `wrap_socket` with the
-#    socket arg named as `sock`)
-# 2. In test_passthrough.py, correct the type of the expected response
-#    (requests `Response.content` is a bytestring, not a string)
-# 3. Remove the addition of `test_httpretty_should_passthrough_for_ssl`,
-#    as it requires a remote trip
-# 4. Use {0} ({1}, {2}...) in format strings, not just {}, as {} doesn't
-#    work in Python 2.6 (EPEL 6)
-# 5. Try importing skip from unittest2 if it's not available from unittest
-#    (Python 2.6 unittest didn't have it)
-# I've noted all these issues in comments on the PR
-Patch0:         pr313.patch
-
-# Fix tests with Python 3
-Patch1:         https://github.com/gabrielfalcao/HTTPretty/pull/314.patch
-
+URL:            https://github.com/%{github_owner}/%{github_name}
+Source0:        %{pypi_source}
 # Avoid unnecessary remote access requirement (note: test only actually
 # does a remote connection after PR #313)
-Patch2:         python-httpretty-fakesock_getpeercert_noconnect.patch
-
-# Fix a couple of issues with urllib 1.10 (as found in RHEL 6)
-# https://github.com/gabrielfalcao/HTTPretty/pull/315
-Patch3:         0001-Handle-bugs-in-older-urllib3-versions-in-one-of-the-.patch
-
-# Fix setUp and tearDown not calling reset
-# https://github.com/gabrielfalcao/HTTPretty/pull/317
-Patch4:         0001-Call-reset-from-setUp-and-tearDown-in-addition-to-en.patch
+Patch1:         python-httpretty-fakesock_getpeercert_noconnect.patch
+# Remote access (these tests were skipped upstream in <= 0.9.7)
+Patch2:         skip-test_passthrough.patch
+# Remove timeout, which causes some tests to fail in Koji
+# 
+# Fixes RHBZ#2046877
+Patch3:         test_response-no-within.patch
+# https://github.com/gabrielfalcao/HTTPretty/issues/457
+Patch4:         test_handle_slashes.patch
+# https://github.com/gabrielfalcao/HTTPretty/pull/479/files
+# Fixes RHBZ#2261569
+Patch5:         chunked_requests_handled_by_urllib3.patch  
+# Mock socket.shutdown for compatibility with urllib3 >= 2.3
+Patch6:         https://github.com/gabrielfalcao/HTTPretty/pull/485.patch
 
 BuildArch:      noarch
 
@@ -73,151 +40,240 @@ BuildArch:      noarch
 Once upon a time a python developer wanted to use a RESTful API, everything was\
 fine but until the day he needed to test the code that hits the RESTful API:\
 what if the API server is down? What if its content has changed?\
-\
 Don't worry, HTTPretty is here for you.
 
 %description %_description
 
-%if %{with python2}
-%package -n python2-httpretty
-Summary: %summary
-
-BuildRequires:  python2-devel
-BuildRequires:  python2-setuptools
-# For tests
-BuildRequires:  python2-httplib2
-BuildRequires:  python2-mock
-BuildRequires:  python2-nose
-BuildRequires:  python2-requests
-BuildRequires:  python2-sure
-BuildRequires:  python2-urllib3
-%if 0%{?epel} == 6
-# Need unittest2 to get the 'skip' decorator
-BuildRequires:  python-unittest2
-%endif
-
-Requires:       python2-urllib3
-%{?python_provide:%python_provide python2-httpretty}
-
-%description -n python2-httpretty %_description
-%endif # with python2
-
-%if 0%{?with_python3}
 %package -n python3-httpretty
 Summary:        HTTP request mock tool for Python 3
-Requires:       python3-urllib3
+Requires:       python3-six
 
 BuildRequires:  python3-devel
 BuildRequires:  python3-setuptools
-# For tests
+%if %{run_tests}
+BuildRequires:  python3-boto3
 BuildRequires:  python3-httplib2
+BuildRequires:  python3-httpx
 BuildRequires:  python3-mock
-BuildRequires:  python3-nose
+BuildRequires:  python3-pytest
 BuildRequires:  python3-requests
 BuildRequires:  python3-sure
 BuildRequires:  python3-urllib3
+BuildRequires:  python3-tornado
+%if %{defined fc40} || %{defined el9}
+BuildRequires:  python3-eventlet
+%endif
+BuildRequires:  python3-freezegun
+BuildRequires:  python3-redis
+%endif
 
 %description -n python3-httpretty
 Once upon a time a python developer wanted to use a RESTful API, everything was
 fine but until the day he needed to test the code that hits the RESTful API:
 what if the API server is down? What if its content has changed?
-
 Don't worry, HTTPretty is here for you.
-%endif
+
 
 %prep
-%autosetup -n %{github_name}-%{github_commit} -p1
+%autosetup -n httpretty-%{version} -p1
 
-# Alternative for building from a release tarball
-#autosetup -n httpretty-%{version} -p1
-
-# un-pin requirements
-sed -i -e 's/==.*//g' development.txt test-requirements.txt requirements.txt
-sed -i -e 's/requests\[security\]/requests/g' development.txt
-# remove some 'requirements' that aren't actually needed just for us to run tests
-sed -i -e '/^coverage/d' development.txt test-requirements.txt
-sed -i -e '/^tornado/d' development.txt test-requirements.txt
-sed -i -r -e '/^(S|s)phinx/d' development.txt
-sed -i -e '/^rednose/d' development.txt
-sed -i -e '/^nose-randomly/d' development.txt
-sed -i -e '/^flake8/d' development.txt
-sed -i -e '/^ipdb/d' development.txt
-# These tests require a remote roundtrip, so remove them
-rm tests/unit/test_passthrough.py
-# Remove tests that require python-tornado
-rm tests/functional/test_bypass.py
-rm tests/functional/base.py
-rm tests/functional/test_requests.py
-rm tests/functional/testserver.py
-
-%if 0%{?with_python3}
-rm -rf %{py3dir}
-cp -a . %{py3dir}
-%endif
+# Alternative for building from commit tarball
+#autosetup -n %%{github_name}-%%{github_commit} -p1
 
 %build
-# setup.py contains non-ASCII characters; in Koji build environment
-# default encoding is ASCII and this will choke, so set a UTF-8 locale
-%if %{with python2}
-LANG=en_US.UTF-8 %py2_build
-%endif # with python2
-
-%if 0%{?with_python3}
-pushd %{py3dir}
-LANG=en_US.UTF-8 %py3_build
-popd
-%endif
+%py3_build
 
 %install
-%if %{with python2}
-LANG=en_US.UTF-8 %py2_install
-%endif # with python2
-
-%if 0%{?with_python3}
-pushd %{py3dir}
-LANG=en_US.UTF-8 %py3_install
-popd
-%endif
-
+%py3_install
 
 %check
 %if %{run_tests}
-%if %{with python2}
-LANG=en_US.UTF-8 %{__python2} setup.py test
-%endif # with python2
-
-%if 0%{?with_python3}
-pushd %{py3dir}
-LANG=en_US.UTF-8 %{__python3} setup.py test
-popd
+# test_httpretty_should_handle_paths_starting_with_two_slashes
+# is broken with requests 2.32.3 but the change might be reverted.
+# See:
+# - https://github.com/gabrielfalcao/HTTPretty/issues/457
+# - https://github.com/psf/requests/issues/6711
+# test_426_mypy_segfault seems to fail without real internet connection ?
+# test_bypass+test_debug+test_recording_calls rely on undefined pytest fixture ?
+%pytest -v \
+  --ignore tests/bugfixes/pytest/test_426_mypy_segfault.py \
+  --ignore tests/functional/test_bypass.py \
+  --ignore tests/functional/test_debug.py \
+  --ignore tests/bugfixes/nosetests \
+  -k "not test_httpretty_should_handle_paths_starting_with_two_slashes and not test_recording_calls"
 %endif
-%endif
 
-
-%if %{with python2}
-%files -n python2-httpretty
-%doc README.md
-%license COPYING
-%{python2_sitelib}/httpretty
-%{python2_sitelib}/httpretty-%{version}-py2.?.egg-info
-%endif # with python2
-
-%if 0%{?with_python3}
 %files -n python3-httpretty
-%doc README.md
+%doc README.rst
 %license COPYING
 %{python3_sitelib}/httpretty
-%{python3_sitelib}/httpretty-%{version}-py3.?.egg-info
-%endif
+%{python3_sitelib}/httpretty-%{version}-py%{python3_version}.egg-info
 
 
 %changelog
-* Wed Aug 22 2018 Eduardo Otubo <otubo@redhat.com> - 0.8.14-9.20161011git70af1f8
-- Remove dependency to python-tornado and its related tests
-- Resolves: rhbz#1615783
+* Thu Jan 23 2025 Tomáš Hrnčiar <thrnciar@redhat.com> - 1.1.4-28
+- Mock socket.shutdown for compatibility with urllib3 >= 2.3
 
-* Mon May 21 2018 Charalampos Stratakis <cstratak@redhat.com> - 0.8.14-8.20161011git70af1f8
-- Conditionalize the python2 subpackage
+* Sun Jan 19 2025 Miro Hrončok <miro@hroncok.cz> - 1.1.4-27
+- Run tests with pytest instead of deprecated nose
+
+* Sat Jan 18 2025 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-26
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_42_Mass_Rebuild
+
+* Sun Dec 29 2024 Benjamin A. Beasley <code@musicinmybrain.net> - 1.1.4-25
+- Omit eventlet integration tests since python-eventlet was retired
+- Fixes RHBZ#2301150
+
+* Sun Dec 29 2024 Lumir Balhar <lbalhar@redhat.com> - 1.1.4-24
+- Skip one test not compatible with latest requests
+
+* Fri Jul 19 2024 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-23
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_41_Mass_Rebuild
+
+* Tue Jul 16 2024 Python Maint <python-maint@redhat.com> - 1.1.4-22
+- Finish Python 3.13 bootstrap
+
+* Fri Jun 07 2024 Python Maint <python-maint@redhat.com> - 1.1.4-21
+- Bootstrap for Python 3.13
+
+* Thu Feb 08 2024 Maja Massarini <mmassari@redhat.com> - 1.1.4-20
+- Fix test, now chunked requests are handled by urrlib3
+
+* Fri Jan 26 2024 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-19
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_40_Mass_Rebuild
+
+* Mon Jan 22 2024 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-18
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_40_Mass_Rebuild
+
+* Fri Jul 21 2023 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-17
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_39_Mass_Rebuild
+
+* Sun Jul 02 2023 Python Maint <python-maint@redhat.com> - 1.1.4-16
+- Rebuilt for Python 3.12
+
+* Tue Jun 13 2023 Python Maint <python-maint@redhat.com> - 1.1.4-15
+- Bootstrap for Python 3.12
+
+* Wed Mar 15 2023 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-14
+- python3_pkgversion is optional
+
+* Fri Jan 20 2023 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-13
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_38_Mass_Rebuild
+
+* Wed Aug 03 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-12
+- Remove accidentally added file
+
+* Wed Aug 03 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-11
+- Update a test
+
+* Wed Aug 03 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-10
+- %%autorelease
+
+* Fri Jul 22 2022 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-9
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_37_Mass_Rebuild
+
+* Thu Jun 16 2022 Python Maint <python-maint@redhat.com> - 1.1.4-8
+- Rebuilt for Python 3.11
+
+* Wed Apr 27 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-7
+- Don't install (missing) test deps on epel9
+
+* Mon Feb 07 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-6
+- Bump Release to be in sync with autochangelog
+
+* Fri Feb 04 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-5
+- Remove timeout, which causes some tests to fail in Koji (F36)
+
+* Fri Feb 04 2022 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-4
+- Drop Python 2
+
+* Fri Jan 21 2022 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.4-2
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_36_Mass_Rebuild
+
+* Thu Aug 19 2021 Jiri Popelka <jpopelka@redhat.com> - 1.1.4-1
+- 1.1.4
+
+* Fri Jul 23 2021 Fedora Release Engineering <releng@fedoraproject.org> - 1.1.3-4
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_35_Mass_Rebuild
+
+* Mon Jun 07 2021 Miro Hrončok <mhroncok@redhat.com>
+- Fallback to WARNING when logging.getLogger().level is None
+
+* Fri Jun 04 2021 Python Maint <python-maint@redhat.com> - 1.1.3-2
+- Rebuilt for Python 3.10
+
+* Tue May 25 2021 Jiri Popelka <jpopelka@redhat.com> - 1.1.3-1
+- 1.1.3
+
+* Mon May 24 2021 Jiri Popelka <jpopelka@redhat.com> - 1.1.2-1
+- 1.1.2
+
+* Thu May 13 2021 Jiri Popelka <jpopelka@redhat.com> - 1.1.0-1
+- 1.1.0
+
+* Wed Jan 27 2021 Fedora Release Engineering <releng@fedoraproject.org> - 1.0.5-2
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_34_Mass_Rebuild
+
+* Wed Jan  6 2021 Jiri Popelka <jpopelka@redhat.com> - 1.0.5-1
+- 1.0.5
+- Enable tests for F34 (#1896191 has been resolved)
+
+* Tue Oct 13 2020 Jiri Popelka <jpopelka@redhat.com> - 1.0.2-4
+- Temporarily run tests on Fedora < 34 only
+
+* Wed Jul 29 2020 Fedora Release Engineering <releng@fedoraproject.org> - 1.0.2-3
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_33_Mass_Rebuild
+
+* Sun May 24 2020 Miro Hrončok <mhroncok@redhat.com> - 1.0.2-2
+- Rebuilt for Python 3.9
+
+* Fri Mar 27 2020 Jiri Popelka <jpopelka@redhat.com> - 1.0.2-1
+- 1.0.2
+
+* Thu Jan 30 2020 Fedora Release Engineering <releng@fedoraproject.org> - 0.9.7-2
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_32_Mass_Rebuild
+
+* Wed Jan 08 2020 Charalampos Stratakis <cstratak@redhat.com> - 0.9.7-1
+- Update to 0.9.7 (rhbz#1759992)
+
+* Thu Oct 03 2019 Miro Hrončok <mhroncok@redhat.com> - 0.9.6-4
+- Rebuilt for Python 3.8.0rc1 (#1748018)
+
+* Mon Aug 19 2019 Miro Hrončok <mhroncok@redhat.com> - 0.9.6-3
+- Rebuilt for Python 3.8
+
+* Tue Aug 06 2019 Jiri Popelka <jpopelka@redhat.com> - 0.9.6-2
+- Escape macro in comment
+
+* Tue Jul 30 2019 Jiri Popelka <jpopelka@redhat.com> - 0.9.6-1
+- Update to 0.9.6
+- Disable python2 subpackage on F30+
+
+* Fri Jul 26 2019 Fedora Release Engineering <releng@fedoraproject.org> - 0.9.5-6
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_31_Mass_Rebuild
+
+* Sat Feb 02 2019 Fedora Release Engineering <releng@fedoraproject.org> - 0.9.5-5
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_30_Mass_Rebuild
+
+* Sun Nov 18 2018 Zbigniew Jędrzejewski-Szmek <zbyszek@in.waw.pl> - 0.9.5-4
+- Drop explicit locale setting for python3, use C.UTF-8 for python2
+  See https://fedoraproject.org/wiki/Changes/Remove_glibc-langpacks-all_from_buildroot
+
+* Sat Jul 14 2018 Fedora Release Engineering <releng@fedoraproject.org> - 0.9.5-3
+- Rebuilt for https://fedoraproject.org/wiki/Fedora_29_Mass_Rebuild
+
+* Mon Jun 18 2018 Miro Hrončok <mhroncok@redhat.com> - 0.9.5-2
+- Rebuilt for Python 3.7
+
+* Wed Jun 06 2018 Miro Hrončok <mhroncok@redhat.com> - 0.9.5-1
+- Update to 0.9.5, fix for Python 3.7 (#1580060)
+
+* Sat May 19 2018 Miro Hrončok <mhroncok@redhat.com> - 0.9.4-1
+- Update to 0.9.4 (#1572888)
+
+* Wed Feb 21 2018 Iryna Shcherbina <ishcherb@redhat.com> - 0.8.14-8.20161011git70af1f8
+- Update Python 2 dependency declarations to new packaging standards
+  (See https://fedoraproject.org/wiki/FinalizingFedoraSwitchtoPython3)
 
 * Fri Feb 09 2018 Fedora Release Engineering <releng@fedoraproject.org> - 0.8.14-7.20161011git70af1f8
 - Rebuilt for https://fedoraproject.org/wiki/Fedora_28_Mass_Rebuild
@@ -275,4 +331,3 @@ popd
 
 * Mon Mar 10 2014 Jamie Lennox <jamielennox@redhat.com> - 0.8.0-1
 - Initial package.
-
